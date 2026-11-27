@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>糧情調查查詢｜農業部開放資料</title>
 <style>
+  rect.seg:hover { filter: brightness(1.15); }
   :root {
     --bg: #f6f4ee; --card: #fff; --ink: #1f2a1f; --muted: #667066; --line: #dcd8cb;
     --green: #2f6b3a; --green-d: #1f4d29; --green-l: #e6f0e3; --gold: #b7791f; --red: #b3392f;
@@ -427,24 +428,80 @@ function drawTable() {
   });
 }
 
+const CROP_COLOR = {C01:"#2f6b3a", C02:"#d08a1c", C03:"#2b6cb0", C04:"#b3392f", C05:"#6b46c1", C06:"#0f8b8d"};
+const dimVal = (r, d) => d === "年度" ? String(r.年度).trim() : d === "期作" ? String(r.期作).trim()
+  : d === "縣市" ? String(r.縣市).trim() : d === "鄉鎮" ? String(r.鄉鎮).trim() : String(r.作物).trim();
+
 function drawChart() {
   const R = result, m = R.metricDefs[0];
+  tip.style.display = "none";
   if (!m || !R.table.length) { $("chartWrap").hidden = true; return; }
   $("chartWrap").hidden = false;
   const label = r => R.dims.map(d => r[d]).join(" ");
   let data = R.table.filter(r => r[m.k] != null);
   const byYearOnly = R.dims.length === 1 && R.dims[0] === "年度";
   if (!byYearOnly) data = [...data].sort((a, b) => b[m.k] - a[m.k]).slice(0, 20);
-  $("chartTitle").textContent = `${m.k}（${m.unit}）— ${byYearOnly ? "歷年變化" : data.length < R.table.length ? "前 20 名" : "各組比較"}`;
-  const W = 1100, L = 170, rowH = 26, H = data.length * rowH + 10, max = Math.max(...data.map(r => r[m.k]), 1);
-  const bars = data.map((r, i) => {
-    const w = (W - L - 120) * r[m.k] / max, y = 5 + i * rowH;
-    return `<text x="${L - 8}" y="${y + 17}" text-anchor="end" font-size="13" fill="#444">${esc(label(r))}</text>
-      <rect x="${L}" y="${y + 3}" width="${Math.max(w, 1)}" height="18" rx="3" fill="#2f6b3a"/>
-      <text x="${L + w + 6}" y="${y + 17}" font-size="13" fill="#444">${fmt(r[m.k], m.k)}</text>`;
-  }).join("");
-  $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.k)}長條圖">${bars}</svg>`;
+  const stacked = !!m.add;   // 面積、產量可疊加；單位產量改為各作物並列
+  $("chartTitle").textContent = `${m.k}（${m.unit}）— ${byYearOnly ? "歷年變化" : data.length < R.table.length ? "前 20 名" : "各組比較"}｜顏色＝作物，${stacked ? "同一條由各作物疊成" : "同一組內各作物並列"}，滑鼠移上去看作物與數值`;
+
+  // 每組依作物拆開
+  const key = r => R.dims.map(d => dimVal(r, d)).join("\u0001");
+  const byGroup = new Map();
+  for (const r of R.rows) {
+    const k = key(r); if (!byGroup.has(k)) byGroup.set(k, new Map());
+    const code = String(r.作物代碼).trim(), g = byGroup.get(k);
+    if (!g.has(code)) g.set(code, {code, name: String(r.作物).trim(), rows: []});
+    g.get(code).rows.push(r);
+  }
+  const groups = data.map(row => {
+    const g = byGroup.get(R.dims.map(d => row[d]).join("\u0001")) || new Map();
+    const parts = [...g.values()].sort((x, y) => x.code.localeCompare(y.code)).map(p => ({code: p.code, name: p.name, v: metricOf(p.rows, m)})).filter(p => p.v != null);
+    return {row, parts};
+  });
+  const used = [...new Set(groups.flatMap(g => g.parts.map(p => p.code)))].sort();
+  const names = Object.fromEntries(groups.flatMap(g => g.parts.map(p => [p.code, p.name])));
+
+  const W = 1100, L = 170, RIGHT = 130, subH = stacked ? 18 : 13, gap = 8;
+  const hOf = g => stacked ? subH : Math.max(1, g.parts.length) * subH;
+  const H = groups.reduce((a, g) => a + hOf(g) + gap, 10);
+  const max = Math.max(...groups.map(g => stacked ? g.parts.reduce((a, p) => a + p.v, 0) : Math.max(0, ...g.parts.map(p => p.v))), 1);
+  const scale = (W - L - RIGHT) / max;
+  let y = 5, out = "";
+  for (const g of groups) {
+    const h = hOf(g);
+    out += `<text x="${L - 8}" y="${y + Math.min(h, 22) / 2 + 5}" text-anchor="end" font-size="13" fill="#444">${esc(label(g.row))}</text>`;
+    if (stacked) {
+      let x = L;
+      for (const p of g.parts) {
+        const w = Math.max(p.v * scale, 1);
+        out += `<rect class="seg" x="${x}" y="${y}" width="${w}" height="${h}" fill="${CROP_COLOR[p.code] || "#888"}" stroke="#fff" stroke-width="1" data-tip="${esc(label(g.row))}｜${esc(p.name)}｜${esc(fmt(p.v, m.k))} ${m.unit}"/>`;
+        x += w;
+      }
+      out += `<text x="${x + 6}" y="${y + 14}" font-size="13" fill="#444">${fmt(g.row[m.k], m.k)}</text>`;
+    } else {
+      g.parts.forEach((p, i) => {
+        const w = Math.max(p.v * scale, 1), yy = y + i * subH;
+        out += `<rect class="seg" x="${L}" y="${yy}" width="${w}" height="${subH - 2}" fill="${CROP_COLOR[p.code] || "#888"}" data-tip="${esc(label(g.row))}｜${esc(p.name)}｜${esc(fmt(p.v, m.k))} ${m.unit}"/>
+          <text x="${L + w + 6}" y="${yy + subH - 3}" font-size="11" fill="#555">${fmt(p.v, m.k)}</text>`;
+      });
+    }
+    y += h + gap;
+  }
+  const legend = used.map(c => `<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:14px"><i style="width:12px;height:12px;border-radius:3px;background:${CROP_COLOR[c] || "#888"}"></i>${esc(names[c])}</span>`).join("");
+  $("chart").innerHTML = `<div style="margin-bottom:6px">${legend}</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.k)}依作物分色的長條圖">${out}</svg>`;
 }
+
+/* 自訂 tooltip：滑鼠移到色塊就顯示作物與數值 */
+const tip = document.createElement("div");
+tip.style.cssText = "position:fixed;z-index:10;pointer-events:none;background:#1f2a1f;color:#fff;padding:6px 10px;border-radius:6px;font-size:13px;line-height:1.5;white-space:nowrap;display:none;box-shadow:0 2px 8px rgba(0,0,0,.25)";
+document.body.appendChild(tip);
+document.addEventListener("mousemove", e => {
+  const t = e.target.closest && e.target.closest("[data-tip]");
+  if (!t) { tip.style.display = "none"; return; }
+  tip.innerHTML = t.dataset.tip.split("｜").map((s, i, a) => i === a.length - 1 ? `<b>${s}</b>` : s).join("<br>");
+  tip.style.display = "block";
+  const w = tip.offsetWidth; tip.style.left = Math.min(e.clientX + 14, innerWidth - w - 8) + "px"; tip.style.top = (e.clientY + 14) + "px";
+});
 
 /* ---------- 縣市並排比較 ---------- */
 const PALETTE = ["#2f6b3a","#b7791f","#2b6cb0","#b3392f","#6b46c1","#0f8b8d","#c05621","#4a5568","#97266d","#7a9a1e"];
