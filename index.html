@@ -158,7 +158,7 @@
 <script>
 "use strict";
 const ENDPOINT = "https://data.moa.gov.tw/Service/OpenData/FromM/TownRiceData.aspx";
-const PAGE = 1000, CONCURRENCY = 4;
+const PAGE = 1000, CONCURRENCY = 2;
 const CROPS = [["C01","稉稻"],["C02","硬秈稻"],["C03","軟秈稻"],["C04","稉糯稻"],["C05","秈糯稻"],["C06","陸稻"]];
 const METRICS = [
   {k:"種植面積", unit:"公頃", add:true}, {k:"收穫面積", unit:"公頃", add:true},
@@ -174,13 +174,22 @@ const meta = { years: [], cities: new Map(), periods: new Set() }; // cities: ci
 let result = null, sortState = {col: null, dir: 1};
 
 /* ---------- API ---------- */
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function fetchPage(params) {
   const url = ENDPOINT + "?" + new URLSearchParams(params);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error("HTTP " + res.status);
-  const rows = JSON.parse((await res.text()).replace(/^﻿/, ""));
-  if (!Array.isArray(rows)) throw new Error("API 回傳格式不符");
-  return rows;
+  let lastErr;
+  for (let attempt = 0; attempt < 4; attempt++) {          // 網路不穩或伺服器忙碌時自動重試
+    if (attempt) await sleep(700 * attempt * attempt);
+    try {
+      const res = await fetch(url, {cache: "no-store"});
+      if (res.status >= 500) throw new Error("HTTP " + res.status);
+      if (!res.ok) { const e = new Error("HTTP " + res.status); e.fatal = true; throw e; }
+      const rows = JSON.parse((await res.text()).replace(/^﻿/, ""));
+      if (!Array.isArray(rows)) { const e = new Error("API 回傳格式不符"); e.fatal = true; throw e; }
+      return rows;
+    } catch (e) { lastErr = e; if (e.fatal) break; }
+  }
+  throw lastErr;
 }
 async function fetchAll(filters) {
   const rows = [], seen = new Set();
@@ -201,12 +210,30 @@ async function pool(items, worker) {
 }
 
 /* ---------- 啟動：探測可用年度與縣市／鄉鎮清單 ---------- */
+const META_KEY = "rice-meta-v1", META_TTL = 24 * 3600 * 1000;
+function loadMetaCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(META_KEY) || "null");
+    if (!c || Date.now() - c.t > META_TTL) return false;
+    meta.years = c.years; meta.periods = new Set(c.periods);
+    meta.cities = new Map(c.cities.map(([k, v]) => [k, new Set(v)]));
+    return true;
+  } catch { return false; }
+}
+function saveMetaCache() {
+  try {
+    localStorage.setItem(META_KEY, JSON.stringify({t: Date.now(), years: meta.years, periods: [...meta.periods],
+      cities: [...meta.cities].map(([k, v]) => [k, [...v]])}));
+  } catch { /* 無痕模式等情況無法快取，忽略 */ }
+}
 async function bootstrap() {
+  if (loadMetaCache()) return;
   const cur = new Date().getFullYear() - 1911;
   const probe = [];
   for (let y = 95; y <= cur + 1; y++) probe.push(y);
+  let failedProbe = 0;
   const found = await pool(probe, async y => {
-    try { return {y, rows: await fetchAll({year: y})}; } catch { return {y, rows: [], failed: true}; }
+    try { return {y, rows: await fetchAll({year: y})}; } catch { failedProbe++; return {y, rows: []}; }
   });
   for (const {y, rows} of found) {
     if (!rows.length) continue;
@@ -220,6 +247,8 @@ async function bootstrap() {
   }
   meta.years.sort((a, b) => a - b);
   if (!meta.years.length) throw new Error("無法取得可選年度，請檢查網路後重新整理");
+  if (failedProbe) meta.partial = failedProbe;     // 有探測失敗：不快取，並提醒使用者
+  else saveMetaCache();
 }
 
 /* ---------- UI 建構 ---------- */
@@ -235,7 +264,8 @@ function buildUI() {
   $("yFrom").innerHTML = opts; $("yTo").innerHTML = opts;
   $("yFrom").value = meta.years[Math.max(0, meta.years.length - 5)];
   $("yTo").value = meta.years[meta.years.length - 1];
-  $("yearsNote").textContent = `官方資料現有 ${meta.years[0]}–${meta.years.at(-1)} 年`;
+  $("yearsNote").textContent = `官方資料現有 ${meta.years[0]}–${meta.years.at(-1)} 年` +
+    (meta.partial ? `（有 ${meta.partial} 次探測失敗，年度或鄉鎮清單可能不完整，建議重新整理）` : "");
 
   const pr = $("periods");
   [...meta.periods].sort().forEach(p => pr.append(chip("period", p, p)));
@@ -349,7 +379,8 @@ const fmt = (v, k) => v == null || Number.isNaN(v) ? "—" : v.toLocaleString("z
 function render() {
   const R = result; $("out").hidden = false;
   const ban = [];
-  if (R.errors.length) ban.push(`<div class="banner err">部分年度查詢失敗，結果不完整：${esc(R.errors.join("；"))}</div>`);
+  if (R.errors.length) ban.push(`<div class="banner err">部分年度查詢失敗（已自動重試 3 次），結果不完整：${esc(R.errors.join("；"))}
+    <br>可能是網路不穩、官方 API 暫時忙碌，或瀏覽器擋下跨站連線。 <button type="button" class="ghost" onclick="document.getElementById('form').requestSubmit()">重新查詢</button></div>`);
   const empty = R.perYear.filter(p => p.fetched === 0).map(p => p.y);
   if (empty.length) ban.push(`<div class="banner warn">API 對這些年度回傳空資料（可能尚未公布或條件下無資料）：${empty.join("、")}</div>`);
   if (!R.rows.length && !R.errors.length) ban.push(`<div class="banner warn">條件下沒有資料，請放寬縣市、鄉鎮、作物或年度範圍。</div>`);
