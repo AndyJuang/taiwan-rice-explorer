@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>糧情調查查詢｜農業部開放資料</title>
+<style>
+  :root {
+    --bg: #f6f4ee; --card: #fff; --ink: #1f2a1f; --muted: #667066; --line: #dcd8cb;
+    --green: #2f6b3a; --green-d: #1f4d29; --green-l: #e6f0e3; --gold: #b7791f; --red: #b3392f;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  header { background: var(--green-d); color: #fff; padding: 22px 20px; }
+  header h1 { margin: 0; font-size: 24px; }
+  header p { margin: 4px 0 0; opacity: .85; font-size: 14px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; }
+  .card h2 { margin: 0 0 12px; font-size: 17px; color: var(--green-d); }
+  .grid { display: grid; gap: 18px 28px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+  legend { font-weight: 700; padding: 0; margin-bottom: 8px; }
+  legend small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  select, input[type=search] { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { position: relative; }
+  .chip input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+  .chip span { display: inline-block; padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: #fff; font-size: 15px; }
+  .chip input:checked + span { background: var(--green); border-color: var(--green); color: #fff; }
+  .chip input:focus-visible + span { outline: 3px solid #8bbd93; }
+  .chip input:disabled + span { opacity: .45; }
+  .linkbtn { background: none; border: 0; color: var(--green); cursor: pointer; font: inherit; font-size: 14px; padding: 0 4px; text-decoration: underline; }
+  .hint { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
+  .towns { max-height: 150px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; }
+  .towns .group { font-size: 13px; color: var(--muted); margin: 6px 0 4px; }
+  .towns .group:first-child { margin-top: 0; }
+  button.primary { font: inherit; font-weight: 700; background: var(--gold); color: #fff; border: 0; border-radius: 10px; padding: 11px 34px; cursor: pointer; }
+  button.primary:hover { filter: brightness(.95); }
+  button.primary:disabled { background: #b9b39f; cursor: wait; }
+  button.ghost { font: inherit; background: #fff; border: 1px solid var(--green); color: var(--green); border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  #status { font-size: 14px; color: var(--muted); }
+  .banner { padding: 10px 14px; border-radius: 8px; background: var(--green-l); font-size: 14px; }
+  .banner.warn { background: #fdf0d8; }
+  .banner.err { background: #fbe3e0; color: var(--red); }
+  .tablewrap { overflow: auto; max-height: 520px; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { padding: 7px 12px; border-bottom: 1px solid #eee9db; white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--green-l); cursor: pointer; text-align: left; user-select: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.total td { font-weight: 700; background: #faf7ee; position: sticky; bottom: 0; }
+  .meta { font-size: 13px; color: var(--muted); }
+  .meta ul { margin: 4px 0 0; padding-left: 18px; }
+  #chart svg { width: 100%; height: auto; display: block; }
+  .loading-years { color: var(--muted); font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>糧情調查查詢</h1>
+  <p>資料來源：農業部農業資料開放平臺（農糧署）EIR837 ｜ 選好條件、按「送出查詢」，即時向官方 API 取資料</p>
+</header>
+
+<main>
+  <form id="form" class="card" autocomplete="off">
+    <h2>查詢條件</h2>
+    <div class="grid">
+      <fieldset>
+        <legend>年度範圍<small>民國年</small></legend>
+        <div class="row">
+          <select id="yFrom" aria-label="起始年度"></select>
+          <span>至</span>
+          <select id="yTo" aria-label="結束年度"></select>
+          <span id="yearsNote" class="loading-years">載入可選年度…</span>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>期作<small>不選＝全部</small></legend>
+        <div class="chips" id="periods"></div>
+      </fieldset>
+
+      <fieldset style="grid-column: 1 / -1">
+        <legend>縣市<small>不選＝全部縣市</small>
+          <button type="button" class="linkbtn" id="cityAll">全選</button>
+          <button type="button" class="linkbtn" id="cityNone">清除</button></legend>
+        <div class="chips" id="cities"></div>
+      </fieldset>
+
+      <fieldset style="grid-column: 1 / -1">
+        <legend>鄉鎮市區<small>不選＝所選縣市的全部鄉鎮</small>
+          <button type="button" class="linkbtn" id="townNone">清除</button></legend>
+        <div id="townBox" class="hint">請先選擇縣市，才會列出該縣市的鄉鎮。</div>
+      </fieldset>
+
+      <fieldset>
+        <legend>種植作物<small>不選＝全部</small></legend>
+        <div class="chips" id="crops"></div>
+      </fieldset>
+
+      <fieldset>
+        <legend>想看的項目</legend>
+        <div class="chips" id="metrics"></div>
+      </fieldset>
+
+      <fieldset style="grid-column: 1 / -1">
+        <legend>彙總方式<small>勾選的欄位會各自分開統計；五項全勾＝逐筆明細</small>
+          <button type="button" class="linkbtn" id="groupDetail">全勾（明細）</button></legend>
+        <div class="chips" id="dims"></div>
+        <p class="hint">面積與產量以加總計算；單位產量＝總產量 ÷ 收穫面積（收穫面積為 0 時留空）。</p>
+      </fieldset>
+    </div>
+    <div class="row" style="margin-top:18px">
+      <button class="primary" id="submit" type="submit" disabled>送出查詢</button>
+      <span id="status"></span>
+    </div>
+  </form>
+
+  <section id="out" class="card" hidden>
+    <h2>查詢結果</h2>
+    <div id="banners" style="display:grid;gap:8px"></div>
+    <div class="row" style="margin:12px 0">
+      <button class="ghost" id="csvBtn" type="button">下載 CSV</button>
+      <span class="meta" id="count"></span>
+    </div>
+    <div id="chartWrap" style="margin-bottom:14px" hidden>
+      <div class="meta" id="chartTitle" style="margin-bottom:4px"></div>
+      <div id="chart"></div>
+    </div>
+    <div class="tablewrap"><table id="table"></table></div>
+    <div class="meta" id="meta" style="margin-top:12px"></div>
+  </section>
+
+  <section id="cmp" class="card" hidden>
+    <h2>縣市並排比較</h2>
+    <div class="row" style="margin-bottom:12px">
+      <label>比較項目 <select id="cmpMetric"></select></label>
+      <label>橫向依 <select id="cmpAxis">
+        <option value="年度">年度</option><option value="期作">期作</option><option value="作物">作物</option></select></label>
+      <label>呈現 <select id="cmpShow">
+        <option value="v">數值</option><option value="idx">相對第一年／第一列（＝100）</option></select></label>
+    </div>
+    <div class="row" style="margin-bottom:10px"><button class="ghost" id="cmpCsv" type="button">下載並排比較 CSV</button></div>
+    <div id="cmpNote" class="banner warn" style="margin-bottom:10px" hidden></div>
+    <div id="cmpChart" style="margin-bottom:12px"></div>
+    <div class="tablewrap"><table id="cmpTable"></table></div>
+    <p class="hint">每格是該縣市在選定條件下的加總；單位產量為總產量 ÷ 收穫面積。「—」表示該縣市在此條件下沒有資料。</p>
+  </section>
+  <footer class="meta" style="text-align:center;padding:4px 0 20px">
+    資料來源：農業部農業資料開放平臺「糧情調查」（農糧署），適用數位發展部政府資料開放授權條款。本站為非官方查詢介面，數字以官方資料為準。
+  </footer>
+</main>
+
+<script>
+"use strict";
+const ENDPOINT = "https://data.moa.gov.tw/Service/OpenData/FromM/TownRiceData.aspx";
+const PAGE = 1000, CONCURRENCY = 4;
+const CROPS = [["C01","稉稻"],["C02","硬秈稻"],["C03","軟秈稻"],["C04","稉糯稻"],["C05","秈糯稻"],["C06","陸稻"]];
+const METRICS = [
+  {k:"種植面積", unit:"公頃", add:true}, {k:"收穫面積", unit:"公頃", add:true},
+  {k:"稻穀總產量", unit:"公斤", add:true}, {k:"稻穀單位產量", unit:"公斤/公頃", num:"稻穀總產量"},
+  {k:"糙米總產量", unit:"公斤", add:true}, {k:"糙米單位產量", unit:"公斤/公頃", num:"糙米總產量"},
+];
+const DIMS = ["年度","期作","縣市","鄉鎮","作物"];
+const $ = id => document.getElementById(id);
+const norm = s => String(s ?? "").trim().replace(/臺/g, "台");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+const meta = { years: [], cities: new Map(), periods: new Set() }; // cities: city -> Set(towns)
+let result = null, sortState = {col: null, dir: 1};
+
+/* ---------- API ---------- */
+async function fetchPage(params) {
+  const url = ENDPOINT + "?" + new URLSearchParams(params);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const rows = JSON.parse((await res.text()).replace(/^﻿/, ""));
+  if (!Array.isArray(rows)) throw new Error("API 回傳格式不符");
+  return rows;
+}
+async function fetchAll(filters) {
+  const rows = [], seen = new Set();
+  for (;;) {
+    const page = await fetchPage({...filters, "$top": PAGE, "$skip": rows.length});
+    if (!page.length) return rows;
+    const sig = JSON.stringify(page);
+    if (seen.has(sig)) throw new Error("API 回傳重複頁面，無法確認資料完整");
+    seen.add(sig); rows.push(...page);
+  }
+}
+async function pool(items, worker) {
+  const out = new Array(items.length); let i = 0;
+  await Promise.all(Array.from({length: Math.min(CONCURRENCY, items.length)}, async () => {
+    while (i < items.length) { const n = i++; out[n] = await worker(items[n], n); }
+  }));
+  return out;
+}
+
+/* ---------- 啟動：探測可用年度與縣市／鄉鎮清單 ---------- */
+async function bootstrap() {
+  const cur = new Date().getFullYear() - 1911;
+  const probe = [];
+  for (let y = 95; y <= cur + 1; y++) probe.push(y);
+  const found = await pool(probe, async y => {
+    try { return {y, rows: await fetchAll({year: y})}; } catch { return {y, rows: [], failed: true}; }
+  });
+  for (const {y, rows} of found) {
+    if (!rows.length) continue;
+    meta.years.push(y);
+    for (const r of rows) {
+      const c = String(r.縣市).trim(), t = String(r.鄉鎮).trim();
+      if (!meta.cities.has(c)) meta.cities.set(c, new Set());
+      meta.cities.get(c).add(t);
+      meta.periods.add(String(r.期作).trim());
+    }
+  }
+  meta.years.sort((a, b) => a - b);
+  if (!meta.years.length) throw new Error("無法取得可選年度，請檢查網路後重新整理");
+}
+
+/* ---------- UI 建構 ---------- */
+function chip(name, value, label, checked = false, type = "checkbox") {
+  const l = document.createElement("label"); l.className = "chip";
+  l.innerHTML = `<input type="${type}" name="${name}" value="${esc(value)}" ${checked ? "checked" : ""}><span>${esc(label)}</span>`;
+  return l;
+}
+const vals = name => [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(i => i.value);
+
+function buildUI() {
+  const opts = meta.years.map(y => `<option value="${y}">${y}（西元 ${y + 1911}）</option>`).join("");
+  $("yFrom").innerHTML = opts; $("yTo").innerHTML = opts;
+  $("yFrom").value = meta.years[Math.max(0, meta.years.length - 5)];
+  $("yTo").value = meta.years[meta.years.length - 1];
+  $("yearsNote").textContent = `官方資料現有 ${meta.years[0]}–${meta.years.at(-1)} 年`;
+
+  const pr = $("periods");
+  [...meta.periods].sort().forEach(p => pr.append(chip("period", p, p)));
+
+  const order = ["台北市","新北市","基隆市","桃園市","新竹市","新竹縣","苗栗縣","台中市","彰化縣","南投縣","雲林縣","嘉義市","嘉義縣","台南市","高雄市","屏東縣","宜蘭縣","花蓮縣","台東縣","澎湖縣","金門縣","連江縣"];
+  const cities = [...meta.cities.keys()].sort((a, b) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99 || a.localeCompare(b));
+  cities.forEach(c => $("cities").append(chip("city", c, c)));
+  CROPS.forEach(([c, n]) => $("crops").append(chip("crop", c, `${n}（${c}）`)));
+  METRICS.forEach((m, i) => $("metrics").append(chip("metric", m.k, `${m.k}（${m.unit}）`, i < 2)));
+  DIMS.forEach((d, i) => $("dims").append(chip("dim", d, d, d === "年度" || d === "縣市")));
+  renderTowns();
+  $("submit").disabled = false;
+}
+
+function renderTowns() {
+  const picked = vals("city"), keep = new Set(vals("town"));
+  const box = $("townBox");
+  if (!picked.length) { box.className = "hint"; box.textContent = "請先選擇縣市，才會列出該縣市的鄉鎮。"; return; }
+  box.className = "towns"; box.innerHTML = "";
+  for (const c of picked) {
+    const g = document.createElement("div"); g.className = "group"; g.textContent = c; box.append(g);
+    const wrap = document.createElement("div"); wrap.className = "chips";
+    [...meta.cities.get(c)].sort((a, b) => a.localeCompare(b, "zh-Hant")).forEach(t =>
+      wrap.append(chip("town", c + "|" + t, t, keep.has(c + "|" + t))));
+    box.append(wrap);
+  }
+}
+
+$("cities").addEventListener("change", renderTowns);
+$("cityAll").onclick = () => { document.querySelectorAll('input[name="city"]').forEach(i => i.checked = true); renderTowns(); };
+$("cityNone").onclick = () => { document.querySelectorAll('input[name="city"]').forEach(i => i.checked = false); renderTowns(); };
+$("townNone").onclick = () => document.querySelectorAll('input[name="town"]').forEach(i => i.checked = false);
+$("groupDetail").onclick = () => document.querySelectorAll('input[name="dim"]').forEach(i => i.checked = true);
+
+/* ---------- 查詢 ---------- */
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  let a = +$("yFrom").value, b = +$("yTo").value; if (a > b) [a, b] = [b, a];
+  const years = meta.years.filter(y => y >= a && y <= b);
+  const q = {
+    years, periods: vals("period"), cities: vals("city"),
+    towns: vals("town").map(v => v.split("|")), crops: vals("crop"),
+    metrics: vals("metric"), dims: vals("dim"),
+  };
+  if (!q.metrics.length) return setStatus("請至少勾選一個想看的項目。", true);
+  if (!q.dims.length) return setStatus("請至少勾選一種彙總方式（例如「年度」）。", true);
+
+  // 單一值時交給 API 篩選，多值則取回後在本機篩選。
+  // 實測（2026-11-27）API 的 city 參數無作用（回傳全部縣市），所以縣市一律在本機篩選。
+  const f = {};
+  if (q.periods.length === 1) f.name = q.periods[0];
+  if (q.towns.length === 1) f.town = q.towns[0][1];
+  if (q.crops.length === 1) f.cropCode = q.crops[0];
+
+  $("submit").disabled = true; let done = 0;
+  setStatus(`向 API 查詢中…（0/${years.length} 年）`);
+  const perYear = [], errors = [];
+  await pool(years, async y => {
+    try { const rows = await fetchAll({...f, year: y}); perYear.push({y, fetched: rows.length, rows}); }
+    catch (err) { errors.push(`${y} 年：${err.message}`); }
+    setStatus(`向 API 查詢中…（${++done}/${years.length} 年）`);
+  });
+  $("submit").disabled = false; setStatus("");
+  perYear.sort((x, y) => x.y - y.y);
+
+  const cityN = new Set(q.cities.map(norm)), cropN = new Set(q.crops), perN = new Set(q.periods);
+  const townN = new Set(q.towns.map(([c, t]) => norm(c) + "|" + norm(t)));
+  const rows = [];
+  for (const {rows: rs} of perYear) for (const r of rs) {
+    if (perN.size && !perN.has(String(r.期作).trim())) continue;
+    if (cityN.size && !cityN.has(norm(r.縣市))) continue;
+    if (cropN.size && !cropN.has(String(r.作物代碼).trim())) continue;
+    if (townN.size && !townN.has(norm(r.縣市) + "|" + norm(r.鄉鎮))) continue;
+    rows.push(r);
+  }
+  result = { q, f, perYear, errors, rows, at: new Date(), ...aggregate(rows, q) };
+  sortState = {col: null, dir: 1};
+  render();
+});
+
+function setStatus(t, err) { $("status").textContent = t; $("status").style.color = err ? "var(--red)" : ""; }
+
+function aggregate(rows, q) {
+  const dimOf = (r, d) => d === "年度" ? String(r.年度).trim() : d === "期作" ? String(r.期作).trim()
+    : d === "縣市" ? String(r.縣市).trim() : d === "鄉鎮" ? String(r.鄉鎮).trim() : String(r.作物).trim();
+  const dims = DIMS.filter(d => q.dims.includes(d));
+  const groups = new Map();
+  for (const r of rows) {
+    const key = dims.map(d => dimOf(r, d)).join("\u0001");
+    let g = groups.get(key);
+    if (!g) groups.set(key, g = {dims: dims.map(d => dimOf(r, d)), n: 0, sum: {}, first: r});
+    g.n++;
+    for (const k of ["種植面積","收穫面積","稻穀總產量","糙米總產量"]) g.sum[k] = (g.sum[k] || 0) + (+r[k] || 0);
+  }
+  const out = [...groups.values()].map(g => {
+    const o = {}; dims.forEach((d, i) => o[d] = g.dims[i]);
+    for (const m of METRICS) {
+      if (m.add) o[m.k] = g.sum[m.k];
+      else if (g.n === 1) o[m.k] = +g.first[m.k];               // 單筆直接沿用官方值
+      else o[m.k] = g.sum.收穫面積 > 0 ? g.sum[m.num] / g.sum.收穫面積 : null;
+    }
+    o._n = g.n; return o;
+  });
+  out.sort((x, y) => dims.reduce((c, d) => c || String(x[d]).localeCompare(String(y[d]), "zh-Hant", {numeric: true}), 0));
+  return { dims, table: out, metricDefs: METRICS.filter(m => q.metrics.includes(m.k)) };
+}
+
+/* ---------- 呈現 ---------- */
+const fmt = (v, k) => v == null || Number.isNaN(v) ? "—" : v.toLocaleString("zh-TW", {maximumFractionDigits: k.includes("面積") ? 2 : 0});
+
+function render() {
+  const R = result; $("out").hidden = false;
+  const ban = [];
+  if (R.errors.length) ban.push(`<div class="banner err">部分年度查詢失敗，結果不完整：${esc(R.errors.join("；"))}</div>`);
+  const empty = R.perYear.filter(p => p.fetched === 0).map(p => p.y);
+  if (empty.length) ban.push(`<div class="banner warn">API 對這些年度回傳空資料（可能尚未公布或條件下無資料）：${empty.join("、")}</div>`);
+  if (!R.rows.length && !R.errors.length) ban.push(`<div class="banner warn">條件下沒有資料，請放寬縣市、鄉鎮、作物或年度範圍。</div>`);
+  $("banners").innerHTML = ban.join("");
+  $("count").textContent = `明細 ${R.rows.length.toLocaleString()} 筆 → 彙總成 ${R.table.length.toLocaleString()} 列`;
+  drawTable(); drawChart(); setupCompare();
+
+  const qv = R.q, list = a => a.length ? a.join("、") : "全部";
+  $("meta").innerHTML = `<b>查詢條件與來源</b><ul>
+    <li>來源：農業部農業資料開放平臺「糧情調查」EIR837（農糧署，每年更新）｜<span>${ENDPOINT}</span></li>
+    <li>年度：${qv.years.length ? qv.years[0] + "–" + qv.years.at(-1) : "無"}（民國年）｜期作：${list(qv.periods)}｜縣市：${list(qv.cities)}｜鄉鎮：${qv.towns.length ? qv.towns.map(t => t[1]).join("、") : "全部"}｜作物：${list(qv.crops.map(c => CROPS.find(x => x[0] === c)[1]))}</li>
+    <li>各年度取得筆數（API 原始筆數，本機篩選前）：${R.perYear.map(p => `${p.y} 年 ${p.fetched}`).join("、")}</li>
+    <li>送往 API 的篩選：${Object.keys(R.f).length ? esc(JSON.stringify(R.f)) : "僅年度（其餘條件在本機篩選）"}（縣市因 API 的 city 參數無作用，一律在本機篩選）｜擷取時間：${R.at.toLocaleString("zh-TW")}</li>
+    <li>單位：面積為公頃，產量為公斤；單位產量為彙總後重算（總產量 ÷ 收穫面積）。</li></ul>`;
+  $("out").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+function cols() { return [...result.dims.map(d => ({k: d, num: false})), ...result.metricDefs.map(m => ({k: m.k, num: true, unit: m.unit}))]; }
+
+function drawTable() {
+  const R = result, C = cols();
+  let rows = [...R.table];
+  if (sortState.col) rows.sort((x, y) => {
+    const a = x[sortState.col], b = y[sortState.col];
+    if (a == null) return 1; if (b == null) return -1;
+    return (typeof a === "number" ? a - b : String(a).localeCompare(String(b), "zh-Hant", {numeric: true})) * sortState.dir;
+  });
+  const head = C.map(c => `<th class="${c.num ? "num" : ""}" data-k="${c.k}">${c.k}${c.unit ? `<br><small>${c.unit}</small>` : ""}${sortState.col === c.k ? (sortState.dir > 0 ? " ▲" : " ▼") : ""}</th>`).join("");
+  const body = rows.map(r => "<tr>" + C.map(c => `<td class="${c.num ? "num" : ""}">${c.num ? fmt(r[c.k], c.k) : esc(r[c.k])}</td>`).join("") + "</tr>").join("");
+  // 合計列（只對可加總欄位，單位產量用總和重算）
+  let total = "";
+  if (R.rows.length && R.table.length > 1) {
+    const s = k => R.rows.reduce((a, r) => a + (+r[k] || 0), 0), ha = s("收穫面積");
+    total = `<tr class="total">` + C.map((c, i) => {
+      if (!c.num) return `<td>${i === 0 ? "全部合計" : ""}</td>`;
+      const m = METRICS.find(x => x.k === c.k);
+      const v = m.add ? s(c.k) : (ha > 0 ? s(m.num) / ha : null);
+      return `<td class="num">${fmt(v, c.k)}</td>`;
+    }).join("") + "</tr>";
+  }
+  $("table").innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>${total ? `<tfoot>${total}</tfoot>` : ""}`;
+  $("table").querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k; sortState = {col: k, dir: sortState.col === k ? -sortState.dir : 1}; drawTable();
+  });
+}
+
+function drawChart() {
+  const R = result, m = R.metricDefs[0];
+  if (!m || !R.table.length) { $("chartWrap").hidden = true; return; }
+  $("chartWrap").hidden = false;
+  const label = r => R.dims.map(d => r[d]).join(" ");
+  let data = R.table.filter(r => r[m.k] != null);
+  const byYearOnly = R.dims.length === 1 && R.dims[0] === "年度";
+  if (!byYearOnly) data = [...data].sort((a, b) => b[m.k] - a[m.k]).slice(0, 20);
+  $("chartTitle").textContent = `${m.k}（${m.unit}）— ${byYearOnly ? "歷年變化" : data.length < R.table.length ? "前 20 名" : "各組比較"}`;
+  const W = 1100, L = 170, rowH = 26, H = data.length * rowH + 10, max = Math.max(...data.map(r => r[m.k]), 1);
+  const bars = data.map((r, i) => {
+    const w = (W - L - 120) * r[m.k] / max, y = 5 + i * rowH;
+    return `<text x="${L - 8}" y="${y + 17}" text-anchor="end" font-size="13" fill="#444">${esc(label(r))}</text>
+      <rect x="${L}" y="${y + 3}" width="${Math.max(w, 1)}" height="18" rx="3" fill="#2f6b3a"/>
+      <text x="${L + w + 6}" y="${y + 17}" font-size="13" fill="#444">${fmt(r[m.k], m.k)}</text>`;
+  }).join("");
+  $("chart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.k)}長條圖">${bars}</svg>`;
+}
+
+/* ---------- 縣市並排比較 ---------- */
+const PALETTE = ["#2f6b3a","#b7791f","#2b6cb0","#b3392f","#6b46c1","#0f8b8d","#c05621","#4a5568","#97266d","#7a9a1e"];
+function metricOf(rows, m) {
+  const s = k => rows.reduce((a, r) => a + (+r[k] || 0), 0);
+  if (m.add) return s(m.k);
+  const ha = s("收穫面積"); return ha > 0 ? s(m.num) / ha : null;
+}
+function setupCompare() {
+  const R = result, cities = [...new Set(R.rows.map(r => String(r.縣市).trim()))];
+  if (cities.length < 2) { $("cmp").hidden = true; return; }
+  $("cmp").hidden = false;
+  const keep = $("cmpMetric").value;
+  $("cmpMetric").innerHTML = R.metricDefs.map(m => `<option value="${m.k}">${m.k}（${m.unit}）</option>`).join("");
+  if (R.metricDefs.some(m => m.k === keep)) $("cmpMetric").value = keep;
+  drawCompare();
+}
+function drawCompare() {
+  const R = result, m = METRICS.find(x => x.k === $("cmpMetric").value), axis = $("cmpAxis").value, idx = $("cmpShow").value === "idx";
+  const val = (r, d) => d === "作物" ? String(r.作物).trim() : String(r[d]).trim();
+  const q = R.q.cities.length ? R.q.cities.map(c => c.trim()) : null;
+  let cities = [...new Set(R.rows.map(r => String(r.縣市).trim()))];
+  if (q) cities = q.filter(c => cities.includes(c));
+  cities.sort((a, b) => a.localeCompare(b, "zh-Hant"));
+  const keys = [...new Set(R.rows.map(r => val(r, axis)))].sort((a, b) => a.localeCompare(b, "zh-Hant", {numeric: true}));
+  const cell = new Map();
+  for (const c of cities) for (const k of keys) {
+    const sub = R.rows.filter(r => String(r.縣市).trim() === c && val(r, axis) === k);
+    cell.set(c + "\u0001" + k, sub.length ? metricOf(sub, m) : null);
+  }
+  const raw = (c, k) => cell.get(c + "\u0001" + k);
+  const base = {};   // 相對指數的基準：每縣市第一個有值的欄
+  for (const c of cities) base[c] = keys.map(k => raw(c, k)).find(v => v != null && v > 0);
+  const show = (c, k) => { const v = raw(c, k); if (v == null) return null; return idx ? (base[c] ? v / base[c] * 100 : null) : v; };
+  const f = v => v == null ? "—" : idx ? v.toFixed(1) : fmt(v, m.k);
+
+  // 表格：列＝橫軸，欄＝縣市
+  const head = `<th>${axis}</th>` + cities.map(c => `<th class="num">${esc(c)}</th>`).join("");
+  const body = keys.map(k => `<tr><td>${esc(k)}</td>` + cities.map(c => {
+    const vs = keys.map(x => show(c, x)).filter(v => v != null), v = show(c, k);
+    const best = v != null && vs.length > 1 && v === Math.max(...cities.map(cc => show(cc, k)).filter(x => x != null));
+    return `<td class="num"${best ? ' style="font-weight:700;color:var(--green-d)"' : ""}>${f(v)}</td>`;
+  }).join("") + "</tr>").join("");
+  $("cmpTable").innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body}</tbody>`;
+  cmpExport = {
+    name: `${m.k}_縣市並排_依${axis}${idx ? "_指數" : ""}`,
+    header: [axis, ...cities].map(String),
+    rows: keys.map(k => [k, ...cities.map(c => { const v = show(c, k); return v == null ? "" : +v.toFixed(2); })]),
+    unit: idx ? "指數（各縣市第一個有值的欄＝100）" : m.unit,
+  };
+
+  const note = $("cmpNote");
+  note.hidden = cities.length <= PALETTE.length;
+  note.textContent = `縣市超過 ${PALETTE.length} 個，圖只畫前 ${PALETTE.length} 個，表格仍列出全部。`;
+  drawCompareChart(cities.slice(0, PALETTE.length), keys, show, f, m, axis, idx);
+}
+function drawCompareChart(cities, keys, show, f, m, axis, idx) {
+  const W = 1100, H = 340, L = 80, R = 20, T = 20, B = 40, iw = W - L - R, ih = H - T - B;
+  const all = cities.flatMap(c => keys.map(k => show(c, k))).filter(v => v != null);
+  if (!all.length) { $("cmpChart").innerHTML = ""; return; }
+  const lo = idx ? Math.min(...all, 100) * 0.95 : 0, hi = Math.max(...all) * 1.08 || 1;
+  const y = v => T + ih - (v - lo) / (hi - lo) * ih;
+  const grid = [0, .25, .5, .75, 1].map(t => { const v = lo + (hi - lo) * t;
+    return `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e1d3"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="12" fill="#666">${idx ? v.toFixed(0) : Math.round(v).toLocaleString("zh-TW")}</text>`; }).join("");
+  const step = iw / keys.length, xs = i => L + step * (i + .5);
+  let marks = "";
+  if (axis === "年度" && keys.length > 1) {
+    marks = cities.map((c, ci) => {
+      const pts = keys.map((k, i) => [xs(i), show(c, k)]).filter(p => p[1] != null);
+      return `<polyline fill="none" stroke="${PALETTE[ci]}" stroke-width="2.5" points="${pts.map(p => p[0] + "," + y(p[1])).join(" ")}"/>` +
+        pts.map(p => `<circle cx="${p[0]}" cy="${y(p[1])}" r="3.5" fill="${PALETTE[ci]}"><title>${esc(c)} ${f(p[1])}</title></circle>`).join("");
+    }).join("");
+  } else {
+    const bw = Math.min(30, (step * .8) / cities.length);
+    marks = keys.map((k, i) => cities.map((c, ci) => { const v = show(c, k); if (v == null) return "";
+      const x = xs(i) - bw * cities.length / 2 + ci * bw;
+      return `<rect x="${x}" y="${y(v)}" width="${bw - 2}" height="${T + ih - y(v)}" fill="${PALETTE[ci]}"><title>${esc(c)} ${esc(k)} ${f(v)}</title></rect>`; }).join("")).join("");
+  }
+  const xl = keys.map((k, i) => `<text x="${xs(i)}" y="${H - 14}" text-anchor="middle" font-size="13" fill="#444">${esc(k)}</text>`).join("");
+  const legend = cities.map((c, ci) => `<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px;font-size:14px"><i style="width:12px;height:12px;border-radius:3px;background:${PALETTE[ci]}"></i>${esc(c)}</span>`).join("");
+  $("cmpChart").innerHTML = `<div style="margin-bottom:6px">${legend}</div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="縣市並排比較圖">${grid}${marks}${xl}</svg>`;
+}
+let cmpExport = null;
+$("cmpCsv").onclick = () => {
+  if (!cmpExport) return;
+  const q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [cmpExport.header.map(q).join(","), ...cmpExport.rows.map(r => r.map((v, i) => i === 0 ? q(v) : v).join(","))];
+  lines.push("", q(`單位：${cmpExport.unit}；來源：農業部糧情調查 EIR837；擷取時間：${result.at.toLocaleString("zh-TW")}`));
+  const blob = new Blob(["﻿" + lines.join("\r\n")], {type: "text/csv;charset=utf-8"});
+  const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(blob), download: `糧情調查_${cmpExport.name}_${result.q.years[0]}-${result.q.years.at(-1)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+};
+["cmpMetric", "cmpAxis", "cmpShow"].forEach(id => $(id).addEventListener("change", drawCompare));
+
+/* ---------- CSV ---------- */
+$("csvBtn").onclick = () => {
+  const C = cols(), q = v => `"${String(v).replace(/"/g, '""')}"`;
+  const lines = [C.map(c => q(c.unit ? `${c.k}(${c.unit})` : c.k)).join(",")];
+  for (const r of result.table) lines.push(C.map(c => r[c.k] == null ? "" : c.num ? +r[c.k].toFixed(2) : q(r[c.k])).join(","));
+  const blob = new Blob(["﻿" + lines.join("\r\n")], {type: "text/csv;charset=utf-8"});
+  const a = Object.assign(document.createElement("a"), {href: URL.createObjectURL(blob), download: `糧情調查_${result.q.years[0]}-${result.q.years.at(-1)}.csv`});
+  a.click(); URL.revokeObjectURL(a.href);
+};
+
+bootstrap().then(buildUI).catch(err => {
+  $("yearsNote").textContent = ""; setStatus(err.message, true);
+});
+</script>
+</body>
+</html>
